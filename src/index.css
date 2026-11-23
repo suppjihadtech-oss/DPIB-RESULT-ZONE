@@ -1,5 +1,31 @@
 @import "tailwindcss";
 
+/* Bongolipi Official Free Unicode Bengali Font (Faruq Abrar v1.0.2)
+ * Scoped strictly to Unicode Bengali range (U+0980-09FF + ZWNJ/ZWJ)
+ * so English/Latin text continues using Outfit / existing fonts unchanged.
+ */
+@font-face {
+  font-family: 'BL Faruq Abrar';
+  src: url('/fonts/BL-Faruq-Abrar-Unicode.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: 'BL Faruq Abrar';
+  src: url('/fonts/BL-Faruq-Abrar-Italic.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
+}
+
+@theme {
+  --font-sans: 'BL Faruq Abrar', 'Noto Sans Bengali', 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
 @layer base {
   html, body {
     max-width: 100%;
@@ -10,7 +36,7 @@
   }
 
   body {
-    font-family: 'Noto Sans Bengali', 'Outfit', system-ui, -apple-system, sans-serif;
+    font-family: 'BL Faruq Abrar', 'Noto Sans Bengali', 'Outfit', system-ui, -apple-system, sans-serif;
   }
 
   #root {
@@ -22,11 +48,15 @@
 }
 
 .font-bengali {
-  font-family: 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+  font-family: 'BL Faruq Abrar', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
 }
 
 .font-outfit {
-  font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+  font-family: 'Outfit', 'BL Faruq Abrar', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+}
+
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", 'BL Faruq Abrar', monospace;
 }
 
 /* Custom smooth scrollbar */
