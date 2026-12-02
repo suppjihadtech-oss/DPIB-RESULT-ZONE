@@ -1,12 +1,12 @@
 @import "tailwindcss";
 
-/* Bongolipi Official Free Unicode Bengali Font (Faruq Abrar v1.0.2)
+/* Lipighor Free Unicode Bengali Font (Li Shohid Shafkat Samir Unicode)
  * Scoped strictly to Unicode Bengali range (U+0980-09FF + ZWNJ/ZWJ)
  * so English/Latin text continues using Outfit / existing fonts unchanged.
  */
 @font-face {
-  font-family: 'BL Faruq Abrar';
-  src: url('/fonts/BL-Faruq-Abrar-Unicode.ttf') format('truetype');
+  font-family: 'Li Shohid Shafkat Samir';
+  src: url('/fonts/Li-Shohid-Shafkat-Samir-Unicode.ttf') format('truetype');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -14,8 +14,8 @@
 }
 
 @font-face {
-  font-family: 'BL Faruq Abrar';
-  src: url('/fonts/BL-Faruq-Abrar-Italic.ttf') format('truetype');
+  font-family: 'Li Shohid Shafkat Samir';
+  src: url('/fonts/Li-Shohid-Shafkat-Samir-Unicode-Italic.ttf') format('truetype');
   font-weight: 100 900;
   font-style: italic;
   font-display: swap;
@@ -23,7 +23,9 @@
 }
 
 @theme {
-  --font-sans: 'BL Faruq Abrar', 'Noto Sans Bengali', 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: 'Li Shohid Shafkat Samir', 'Noto Sans Bengali', 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: 'Li Shohid Shafkat Samir', ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", 'Li Shohid Shafkat Samir', monospace;
 }
 
 @layer base {
@@ -36,7 +38,7 @@
   }
 
   body {
-    font-family: 'BL Faruq Abrar', 'Noto Sans Bengali', 'Outfit', system-ui, -apple-system, sans-serif;
+    font-family: 'Li Shohid Shafkat Samir', 'Noto Sans Bengali', 'Outfit', system-ui, -apple-system, sans-serif;
   }
 
   #root {
@@ -48,15 +50,15 @@
 }
 
 .font-bengali {
-  font-family: 'BL Faruq Abrar', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+  font-family: 'Li Shohid Shafkat Samir', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
 }
 
 .font-outfit {
-  font-family: 'Outfit', 'BL Faruq Abrar', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+  font-family: 'Outfit', 'Li Shohid Shafkat Samir', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
 }
 
 .font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", 'BL Faruq Abrar', monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", 'Li Shohid Shafkat Samir', monospace;
 }
 
 /* Custom smooth scrollbar */
