@@ -86,6 +86,7 @@ export interface Exam {
   id: string;
   title: string;
   semesterId: SemesterId;
+  semesterIds?: SemesterId[];
   departmentId: string;
   departmentName: string;
   departmentIds?: string[];
@@ -363,7 +364,9 @@ export interface ExamRoutineItem {
   subjectCode: string;
   subjectName: string;
   technology: string;
+  technologies?: string[];
   semesterId?: string;
+  semesterIds?: string[];
   date: string; // YYYY-MM-DD
   day: string; // যেমন: শনিবার
   startTime: string; // 12-hour: 10:00 AM

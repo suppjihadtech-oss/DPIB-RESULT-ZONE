@@ -30,9 +30,10 @@ import {
 import { A4DocumentEngine } from './A4DocumentEngine';
 import { Exam, ExamRoutineItem, SemesterId, CurriculumSubject, ShiftConfig } from '../../../types';
 import { getExams, saveExam, getShiftConfigs, DEFAULT_SHIFTS } from '../../../services/db';
-import { getAutoLoadedCurriculumSubjects } from '../../../data/masterCurriculum';
+import { getAutoLoadedCurriculumSubjectsForSemesters } from '../../../data/masterCurriculum';
 import { toBanglaDigits, SEMESTER_MAP } from '../../../utils/bangla';
 import { SelectBottomSheet, SelectTrigger, SelectOption } from '../../common/SelectBottomSheet';
+import { MultiSelectBottomSheet } from '../../common/MultiSelectBottomSheet';
 import { BottomSheet } from '../../common/BottomSheet';
 import { ModernDatePicker, ModernDateTrigger } from '../../common/ModernDatePicker';
 import { ModernTimePicker } from '../../common/ModernTimePicker';
@@ -97,16 +98,64 @@ export const formatBanglaDateDisplay = (dateStr: string): string => {
   return dateStr;
 };
 
+export const getItemTechs = (item: Pick<ExamRoutineItem, 'technology' | 'technologies'>): string[] => {
+  if (Array.isArray(item.technologies) && item.technologies.length > 0) {
+    return item.technologies.map((t) => String(t).trim()).filter(Boolean);
+  }
+  if (item.technology) {
+    return item.technology.split(',').map((t) => t.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+export const getItemSemesters = (item: Pick<ExamRoutineItem, 'semesterId' | 'semesterIds'>): string[] => {
+  if (Array.isArray(item.semesterIds) && item.semesterIds.length > 0) {
+    return item.semesterIds.map((s) => String(s).trim()).filter(Boolean);
+  }
+  if (item.semesterId) {
+    return item.semesterId.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+export const formatRoutineTechsBangla = (techs: string[]): string => {
+  if (!techs || techs.length === 0) return '';
+  if (techs.includes('ALL')) return 'সকল টেকনোলজি';
+  const names = techs.map(
+    (id) => AVAILABLE_TECHNOLOGIES.find((t) => t.id === id)?.name || id
+  );
+  if (names.length === 1) return names[0];
+  const shortNames = names.map((n) => n.replace(' টেকনোলজি', '').replace(' প্রযুক্তি', '').trim());
+  if (shortNames.length === 2) return `${shortNames[0]} ও ${shortNames[1]} টেকনোলজি`;
+  return `${shortNames.slice(0, -1).join(', ')} ও ${shortNames[shortNames.length - 1]} টেকনোলজি`;
+};
+
+export const formatRoutineSemestersBangla = (sems: string[]): string => {
+  if (!sems || sems.length === 0) return '';
+  if (sems.includes('ALL')) return 'সকল সেমিস্টার';
+  const sorted = Array.from(new Set(sems)).sort((a, b) => Number(a) - Number(b));
+  if (sorted.length >= 8) return 'সকল পর্ব (১ম - ৮ম)';
+  if (sorted.length === 1) {
+    const s = sorted[0];
+    return SEMESTER_MAP[s as SemesterId] || `${toBanglaDigits(s)}ম পর্ব`;
+  }
+  const ordinals = sorted.map((s) =>
+    (SEMESTER_MAP[s as SemesterId] || `${toBanglaDigits(s)}ম পর্ব`).replace(/\s*পর্ব$/, '').trim()
+  );
+  if (ordinals.length === 2) return `${ordinals[0]} ও ${ordinals[1]} পর্ব`;
+  return `${ordinals.slice(0, -1).join(', ')} ও ${ordinals[ordinals.length - 1]} পর্ব`;
+};
+
 export const ExamRoutineGenerator: React.FC = () => {
-  // Routine Generation Mode: 'COMBINED' (সম্মিলিত রুটিন) vs 'SINGLE' (একক রুটিন)
+  // Routine Generation Mode: 'COMBINED' (সম্মিলিত রুটিন) vs 'SINGLE' (একক / নির্দিষ্ট রুটিন)
   const [routineMode, setRoutineMode] = useState<'COMBINED' | 'SINGLE'>('COMBINED');
 
   const [exams, setExams] = useState<Exam[]>([]);
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   
-  // Filter for preview / table (ALL or specific technology)
-  const [viewTechFilter, setViewTechFilter] = useState<string>('ALL');
-  const [viewSemesterFilter, setViewSemesterFilter] = useState<string>('ALL');
+  // Multi-select filters for preview / table (supports 'ALL' or multiple technologies & 3+ semesters)
+  const [viewTechFilters, setViewTechFilters] = useState<string[]>(['ALL']);
+  const [viewSemesterFilters, setViewSemesterFilters] = useState<string[]>(['ALL']);
 
   // Routine Entries state - starts 100% EMPTY (no default/fake data)
   const [routineItems, setRoutineItems] = useState<ExamRoutineItem[]>([]);
@@ -142,8 +191,10 @@ export const ExamRoutineGenerator: React.FC = () => {
       const draftData = {
         routineMode,
         selectedExamId,
-        viewTechFilter,
-        viewSemesterFilter,
+        viewTechFilter: viewTechFilters[0] || 'ALL',
+        viewTechFilters,
+        viewSemesterFilter: viewSemesterFilters[0] || 'ALL',
+        viewSemesterFilters,
         routineItems,
       };
       await saveDraft('exam_routine', draftData);
@@ -151,15 +202,23 @@ export const ExamRoutineGenerator: React.FC = () => {
     }, 800);
 
     return () => clearTimeout(timer);
-  }, [routineMode, selectedExamId, viewTechFilter, viewSemesterFilter, routineItems]);
+  }, [routineMode, selectedExamId, viewTechFilters, viewSemesterFilters, routineItems]);
 
   const handleRestoreDraft = () => {
     if (!pendingDraft?.data) return;
     const d = pendingDraft.data;
     if (d.routineMode) setRoutineMode(d.routineMode);
     if (d.selectedExamId) setSelectedExamId(d.selectedExamId);
-    if (d.viewTechFilter) setViewTechFilter(d.viewTechFilter);
-    if (d.viewSemesterFilter) setViewSemesterFilter(d.viewSemesterFilter);
+    if (Array.isArray(d.viewTechFilters) && d.viewTechFilters.length > 0) {
+      setViewTechFilters(d.viewTechFilters);
+    } else if (d.viewTechFilter) {
+      setViewTechFilters([d.viewTechFilter]);
+    }
+    if (Array.isArray(d.viewSemesterFilters) && d.viewSemesterFilters.length > 0) {
+      setViewSemesterFilters(d.viewSemesterFilters);
+    } else if (d.viewSemesterFilter) {
+      setViewSemesterFilters([d.viewSemesterFilter]);
+    }
     if (Array.isArray(d.routineItems)) setRoutineItems(d.routineItems);
 
     setPendingDraft(null);
@@ -188,8 +247,8 @@ export const ExamRoutineGenerator: React.FC = () => {
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamType, setNewExamType] = useState('মডেল টেস্ট');
   const [newExamDate, setNewExamDate] = useState(new Date().toISOString().split('T')[0]);
-  const [newExamDept, setNewExamDept] = useState('ALL');
-  const [newExamSem, setNewExamSem] = useState('2');
+  const [newExamDepts, setNewExamDepts] = useState<string[]>(['ALL']);
+  const [newExamSemesters, setNewExamSemesters] = useState<string[]>(['2']);
   const [isSavingExam, setIsSavingExam] = useState(false);
 
   // Select Bottom Sheets for Create Exam Modal
@@ -202,9 +261,9 @@ export const ExamRoutineGenerator: React.FC = () => {
   const [subjectSheetOpen, setSubjectSheetOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
-  // Form states inside the Add/Edit Subject Bottom Sheet
-  const [formTech, setFormTech] = useState<string>('COMPUTER');
-  const [formSemester, setFormSemester] = useState<string>('2');
+  // Form states inside the Add/Edit Subject Bottom Sheet (supports Multi-Tech & Multi-Semester)
+  const [formTechs, setFormTechs] = useState<string[]>(['COMPUTER']);
+  const [formSemesters, setFormSemesters] = useState<string[]>(['2']);
   const [formSubjectCode, setFormSubjectCode] = useState<string>('');
   const [formSubjectName, setFormSubjectName] = useState<string>('');
   const [formDate, setFormDate] = useState<string>('');
@@ -241,23 +300,14 @@ export const ExamRoutineGenerator: React.FC = () => {
     }
   }, [formDate]);
 
-  // Dynamically load authentic curriculum subjects for the selected tech & semester in the bottom sheet
-  const availableCurriculumSubjects: CurriculumSubject[] = useMemo(() => {
-    if (!formSemester) return [];
-    if (formTech === 'ALL') {
-      const allTechs = AVAILABLE_TECHNOLOGIES.map((t) => t.id);
-      const list = getAutoLoadedCurriculumSubjects(allTechs, formSemester as SemesterId);
-      // Deduplicate by subject code so common subjects appear once
-      const seen = new Set<string>();
-      return list.filter((sub) => {
-        const code = (sub.subjectCode || '').trim();
-        if (code && seen.has(code)) return false;
-        if (code) seen.add(code);
-        return true;
-      });
-    }
-    return getAutoLoadedCurriculumSubjects([formTech], formSemester as SemesterId);
-  }, [formTech, formSemester]);
+  // Dynamically load authentic curriculum subjects for selected techs & semesters in the bottom sheet
+  const availableCurriculumSubjects = useMemo(() => {
+    if (formTechs.length === 0 || formSemesters.length === 0) return [];
+    const targetTechs = formTechs.includes('ALL')
+      ? AVAILABLE_TECHNOLOGIES.map((t) => t.id)
+      : formTechs;
+    return getAutoLoadedCurriculumSubjectsForSemesters(targetTechs, formSemesters);
+  }, [formTechs, formSemesters]);
 
   // Filtered curriculum subjects in the bottom sheet by search query
   const filteredCurriculumSubjects = useMemo(() => {
@@ -278,12 +328,23 @@ export const ExamRoutineGenerator: React.FC = () => {
     setSubjectSearchQuery('');
     setFormWarningMessage('');
 
-    // In Single Routine mode, pre-fill technology and semester
+    // Pre-fill technology and semester from active filters when narrowed or in SINGLE mode
     if (routineMode === 'SINGLE') {
-      const activeTech = viewTechFilter === 'ALL' ? 'COMPUTER' : viewTechFilter;
-      const activeSem = viewSemesterFilter === 'ALL' ? '2' : viewSemesterFilter;
-      setFormTech(activeTech);
-      setFormSemester(activeSem);
+      const activeTechs = viewTechFilters.includes('ALL') || viewTechFilters.length === 0
+        ? ['COMPUTER']
+        : viewTechFilters;
+      const activeSems = viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0
+        ? ['2']
+        : viewSemesterFilters;
+      setFormTechs(activeTechs);
+      setFormSemesters(activeSems);
+    } else {
+      if (!viewTechFilters.includes('ALL') && viewTechFilters.length > 0) {
+        setFormTechs(viewTechFilters);
+      }
+      if (!viewSemesterFilters.includes('ALL') && viewSemesterFilters.length > 0) {
+        setFormSemesters(viewSemesterFilters);
+      }
     }
 
     // Smart Auto-Date Suggestion:
@@ -312,8 +373,10 @@ export const ExamRoutineGenerator: React.FC = () => {
   // Open "বিষয় যুক্ত করুন" Bottom Sheet for editing an existing entry
   const handleOpenEditSubjectSheet = (item: ExamRoutineItem) => {
     setEditingItemId(item.id);
-    setFormTech(item.technology || 'COMPUTER');
-    setFormSemester(item.semesterId || '2');
+    const techs = getItemTechs(item);
+    const sems = getItemSemesters(item);
+    setFormTechs(techs.length > 0 ? techs : ['COMPUTER']);
+    setFormSemesters(sems.length > 0 ? sems : ['2']);
     setFormSubjectCode(item.subjectCode);
     setFormSubjectName(item.subjectName);
     setFormDate(item.date);
@@ -327,7 +390,7 @@ export const ExamRoutineGenerator: React.FC = () => {
   };
 
   // Select a curriculum subject to auto-fill code and name
-  const handleSelectCurriculumSubject = (sub: CurriculumSubject) => {
+  const handleSelectCurriculumSubject = (sub: CurriculumSubject | { subjectCode: string; subjectName: string }) => {
     setFormSubjectCode(sub.subjectCode);
     setFormSubjectName(sub.subjectName);
     setFormWarningMessage('');
@@ -337,6 +400,16 @@ export const ExamRoutineGenerator: React.FC = () => {
   const handleSaveSubjectEntry = (e: React.FormEvent) => {
     e.preventDefault();
     setFormWarningMessage('');
+
+    if (formTechs.length === 0) {
+      setFormWarningMessage('অনুগ্রহ করে কমপক্ষে একটি টেকনোলজি নির্বাচন করুন।');
+      return;
+    }
+
+    if (formSemesters.length === 0) {
+      setFormWarningMessage('অনুগ্রহ করে কমপক্ষে একটি সেমিস্টার নির্বাচন করুন।');
+      return;
+    }
 
     if (!formSubjectName.trim()) {
       setFormWarningMessage('অনুগ্রহ করে বিষয়ের নাম সিলেক্ট বা এন্ট্রি করুন।');
@@ -358,21 +431,35 @@ export const ExamRoutineGenerator: React.FC = () => {
 
     const trimmedCode = formSubjectCode.trim();
     const trimmedName = formSubjectName.trim().toLowerCase();
+    const sortedTechs: string[] = formTechs.includes('ALL')
+      ? ['ALL']
+      : Array.from(new Set<string>(formTechs));
+    const sortedSemesters: string[] = Array.from(new Set<string>(formSemesters)).sort(
+      (a, b) => Number(a) - Number(b)
+    );
+    const primaryTechValue = sortedTechs.includes('ALL') ? 'ALL' : sortedTechs.join(',');
+    const primarySemValue = sortedSemesters[0] || '';
 
     // 2. Duplicate Check Rule:
     const isDuplicate = routineItems.some((item) => {
       if (editingItemId && item.id === editingItemId) return false;
-      
-      const sameSemester = item.semesterId === formSemester;
+
+      const itemSems = getItemSemesters(item);
+      const sameSemester =
+        sortedSemesters.includes('ALL') ||
+        itemSems.includes('ALL') ||
+        sortedSemesters.some((s) => itemSems.includes(s));
+
       const sameDate = item.date === formDate;
       const sameSubject =
         (trimmedCode && item.subjectCode && item.subjectCode.trim() === trimmedCode) ||
         (item.subjectName && item.subjectName.trim().toLowerCase() === trimmedName);
 
       if (!sameSemester || !sameDate || !sameSubject) return false;
-      if (formTech === 'ALL') return true;
-      if (item.technology === 'ALL') return true;
-      return item.technology === formTech;
+
+      const itemTechs = getItemTechs(item);
+      if (sortedTechs.includes('ALL') || itemTechs.includes('ALL')) return true;
+      return sortedTechs.some((t) => itemTechs.includes(t));
     });
 
     if (isDuplicate) {
@@ -380,11 +467,13 @@ export const ExamRoutineGenerator: React.FC = () => {
       return;
     }
 
-    // 3. Smart Conflict Detection (same tech, same date, overlapping times)
+    // 3. Smart Conflict Detection (overlapping tech, overlapping semester, same date, overlapping times)
     const conflict = detectRoutineConflict(
       {
-        technology: formTech,
-        semesterId: formSemester,
+        technology: primaryTechValue,
+        technologies: sortedTechs,
+        semesterId: primarySemValue,
+        semesterIds: sortedSemesters,
         date: formDate,
         startTime: formStartTime,
         endTime: formEndTime,
@@ -409,8 +498,10 @@ export const ExamRoutineGenerator: React.FC = () => {
           item.id === editingItemId
             ? {
                 ...item,
-                technology: formTech,
-                semesterId: formSemester,
+                technology: primaryTechValue,
+                technologies: sortedTechs,
+                semesterId: primarySemValue,
+                semesterIds: sortedSemesters,
                 subjectCode: formSubjectCode.trim(),
                 subjectName: formSubjectName.trim(),
                 date: formDate,
@@ -425,8 +516,10 @@ export const ExamRoutineGenerator: React.FC = () => {
       // Add new routine item
       const newItem: ExamRoutineItem = {
         id: `routine_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        technology: formTech,
-        semesterId: formSemester,
+        technology: primaryTechValue,
+        technologies: sortedTechs,
+        semesterId: primarySemValue,
+        semesterIds: sortedSemesters,
         subjectCode: formSubjectCode.trim(),
         subjectName: formSubjectName.trim(),
         date: formDate,
@@ -453,18 +546,27 @@ export const ExamRoutineGenerator: React.FC = () => {
       return;
     }
 
+    const sortedDepts = newExamDepts.includes('ALL') || newExamDepts.length === 0 ? ['ALL'] : newExamDepts;
+    const sortedSems = newExamSemesters.length > 0
+      ? newExamSemesters.slice().sort((a, b) => Number(a) - Number(b))
+      : ['2'];
+
     setIsSavingExam(true);
     try {
       const payload: Omit<Exam, 'id'> = {
         title: newExamTitle.trim(),
         examType: newExamType,
         examDate: newExamDate,
-        departmentId: newExamDept,
-        departmentName:
-          newExamDept === 'ALL'
+        departmentId: sortedDepts[0] || 'ALL',
+        departmentName: formatRoutineTechsBangla(sortedDepts) || 'সকল টেকনোলজি',
+        departmentIds: sortedDepts,
+        departmentNames: sortedDepts.map((id) =>
+          id === 'ALL'
             ? 'সকল টেকনোলজি'
-            : AVAILABLE_TECHNOLOGIES.find((t) => t.id === newExamDept)?.name || 'কম্পিউটার টেকনোলজি',
-        semesterId: newExamSem as SemesterId,
+            : AVAILABLE_TECHNOLOGIES.find((t) => t.id === id)?.name || id
+        ),
+        semesterId: (sortedSems[0] || '2') as SemesterId,
+        semesterIds: sortedSems as SemesterId[],
         totalMarks: 100,
         subjects: [],
         status: 'PUBLISHED',
@@ -487,54 +589,78 @@ export const ExamRoutineGenerator: React.FC = () => {
     }
   };
 
-  // Optional: Auto-load all subjects for a selected tech & semester on demand
+  // Optional: Auto-load all subjects for selected tech(s) & semester(s) on demand
   const handleBulkLoadTechSubjects = () => {
-    if (viewTechFilter === 'ALL') {
-      alert('অনুগ্রহ করে নির্দিষ্ট একটি টেকনোলজি ফিল্টার নির্বাচন করুন।');
+    if (viewTechFilters.includes('ALL') || viewTechFilters.length === 0) {
+      alert('অনুগ্রহ করে নির্দিষ্ট টেকনোলজি ফিল্টার নির্বাচন করুন।');
       return;
     }
-    const semester = viewSemesterFilter === 'ALL' ? '2' : viewSemesterFilter;
-    const subjects = getAutoLoadedCurriculumSubjects([viewTechFilter], semester as SemesterId);
+    const semesters =
+      viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0
+        ? ['2']
+        : viewSemesterFilters.slice().sort((a, b) => Number(a) - Number(b));
+    const subjects = getAutoLoadedCurriculumSubjectsForSemesters(viewTechFilters, semesters);
     if (subjects.length === 0) {
-      alert('এই টেকনোলজির জন্য কোনো কারিকুলাম বিষয় পাওয়া যায়নি।');
+      alert('এই টেকনোলজি ও পর্বের জন্য কোনো কারিকুলাম বিষয় পাওয়া যায়নি।');
       return;
     }
 
     const today = new Date().toISOString().split('T')[0];
-    const newItems: ExamRoutineItem[] = subjects.map((sub, idx) => ({
-      id: `routine_bulk_${sub.subjectCode}_${idx}_${Date.now()}`,
-      technology: viewTechFilter,
-      semesterId: semester,
-      subjectCode: sub.subjectCode,
-      subjectName: sub.subjectName,
-      date: today,
-      day: getBanglaDayFromDate(today),
-      startTime: '10:00 AM',
-      endTime: '01:00 PM',
-    }));
+    const newItems: ExamRoutineItem[] = subjects.map((sub, idx) => {
+      const matchedTechs = sub.technologies?.length ? sub.technologies : viewTechFilters;
+      const matchedSems = sub.semesters?.length ? sub.semesters : semesters;
+      return {
+        id: `routine_bulk_${sub.subjectCode}_${idx}_${Date.now()}`,
+        technology: matchedTechs.join(','),
+        technologies: matchedTechs,
+        semesterId: matchedSems[0] || semesters[0],
+        semesterIds: matchedSems,
+        subjectCode: sub.subjectCode,
+        subjectName: sub.subjectName,
+        date: today,
+        day: getBanglaDayFromDate(today),
+        startTime: '10:00 AM',
+        endTime: '01:00 PM',
+      };
+    });
 
     setRoutineItems((prev) => [...prev, ...newItems]);
   };
 
   const selectedExam = exams.find((e) => e.id === selectedExamId);
 
-  // Filter routine items for view / document table
+  // Filter routine items for view / document table (supports Multi-Tech & Multi-Semester overlap)
   const displayedRoutineItems = useMemo(() => {
     let list = [...routineItems];
     if (routineMode === 'SINGLE') {
-      const activeTech = viewTechFilter === 'ALL' ? 'COMPUTER' : viewTechFilter;
-      const activeSem = viewSemesterFilter === 'ALL' ? '2' : viewSemesterFilter;
-      list = list.filter(
-        (item) =>
-          (item.technology === activeTech || item.technology === 'ALL') &&
-          item.semesterId === activeSem
-      );
+      const activeTechs = viewTechFilters.includes('ALL') || viewTechFilters.length === 0
+        ? ['COMPUTER']
+        : viewTechFilters;
+      const activeSems = viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0
+        ? ['2']
+        : viewSemesterFilters;
+
+      list = list.filter((item) => {
+        const itemTechs = getItemTechs(item);
+        const itemSems = getItemSemesters(item);
+        const techMatch =
+          itemTechs.includes('ALL') || activeTechs.some((t) => itemTechs.includes(t));
+        const semMatch =
+          itemSems.includes('ALL') || activeSems.some((s) => itemSems.includes(s));
+        return techMatch && semMatch;
+      });
     } else {
-      if (viewTechFilter !== 'ALL') {
-        list = list.filter((item) => item.technology === viewTechFilter || item.technology === 'ALL');
+      if (!viewTechFilters.includes('ALL') && viewTechFilters.length > 0) {
+        list = list.filter((item) => {
+          const itemTechs = getItemTechs(item);
+          return itemTechs.includes('ALL') || viewTechFilters.some((t) => itemTechs.includes(t));
+        });
       }
-      if (viewSemesterFilter !== 'ALL') {
-        list = list.filter((item) => item.semesterId === viewSemesterFilter);
+      if (!viewSemesterFilters.includes('ALL') && viewSemesterFilters.length > 0) {
+        list = list.filter((item) => {
+          const itemSems = getItemSemesters(item);
+          return itemSems.includes('ALL') || viewSemesterFilters.some((s) => itemSems.includes(s));
+        });
       }
     }
 
@@ -547,7 +673,7 @@ export const ExamRoutineGenerator: React.FC = () => {
       if (a.technology !== b.technology) return (a.technology || '').localeCompare(b.technology || '');
       return (a.semesterId || '').localeCompare(b.semesterId || '');
     });
-  }, [routineItems, routineMode, viewTechFilter, viewSemesterFilter]);
+  }, [routineItems, routineMode, viewTechFilters, viewSemesterFilters]);
 
   // Group displayedRoutineItems by Date for Combined Routine view & table
   const groupedRoutineByDate = useMemo(() => {
@@ -698,8 +824,8 @@ export const ExamRoutineGenerator: React.FC = () => {
               type="button"
               onClick={() => {
                 setRoutineMode('COMBINED');
-                setViewTechFilter('ALL');
-                setViewSemesterFilter('ALL');
+                setViewTechFilters(['ALL']);
+                setViewSemesterFilters(['ALL']);
               }}
               className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
                 routineMode === 'COMBINED'
@@ -737,8 +863,12 @@ export const ExamRoutineGenerator: React.FC = () => {
               type="button"
               onClick={() => {
                 setRoutineMode('SINGLE');
-                if (viewTechFilter === 'ALL') setViewTechFilter('COMPUTER');
-                if (viewSemesterFilter === 'ALL') setViewSemesterFilter('2');
+                if (viewTechFilters.includes('ALL') || viewTechFilters.length === 0) {
+                  setViewTechFilters(['COMPUTER']);
+                }
+                if (viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0) {
+                  setViewSemesterFilters(['2']);
+                }
               }}
               className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
                 routineMode === 'SINGLE'
@@ -774,7 +904,7 @@ export const ExamRoutineGenerator: React.FC = () => {
           </div>
         </div>
 
-        {/* Global Selectors Row (Select Exam, Tech Filter/Select, Semester Filter/Select) */}
+        {/* Global Selectors Row (Select Exam, Multi-Tech Filter/Select, Multi-Semester Filter/Select) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
           <SelectTrigger
             label="পরীক্ষা নির্বাচন"
@@ -786,12 +916,12 @@ export const ExamRoutineGenerator: React.FC = () => {
           />
 
           <SelectTrigger
-            label={routineMode === 'SINGLE' ? 'টেকনোলজি নির্বাচন' : 'টেকনোলজি ফিল্টার'}
-            value={viewTechFilter}
+            label={routineMode === 'SINGLE' ? 'টেকনোলজি নির্বাচন (একাধিক)' : 'টেকনোলজি ফিল্টার (একাধিক)'}
+            value={viewTechFilters.join(',')}
             displayValue={
-              viewTechFilter === 'ALL'
+              viewTechFilters.includes('ALL') || viewTechFilters.length === 0
                 ? 'সকল টেকনোলজি (সম্মিলিত রুটিন)'
-                : AVAILABLE_TECHNOLOGIES.find((t) => t.id === viewTechFilter)?.name || viewTechFilter
+                : formatRoutineTechsBangla(viewTechFilters)
             }
             placeholder="টেকনোলজি নির্বাচন"
             onClick={() => setFilterTechSheetOpen(true)}
@@ -799,12 +929,12 @@ export const ExamRoutineGenerator: React.FC = () => {
           />
 
           <SelectTrigger
-            label={routineMode === 'SINGLE' ? 'সেমিস্টার / পর্ব নির্বাচন' : 'সেমিস্টার / পর্ব ফিল্টার'}
-            value={viewSemesterFilter}
+            label={routineMode === 'SINGLE' ? 'সেমিস্টার / পর্ব (৩+ সিলেক্টযোগ্য)' : 'সেমিস্টার / পর্ব ফিল্টার (৩+ সিলেক্টযোগ্য)'}
+            value={viewSemesterFilters.join(',')}
             displayValue={
-              viewSemesterFilter === 'ALL'
+              viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0
                 ? 'সকল সেমিস্টার'
-                : SEMESTER_MAP[viewSemesterFilter as SemesterId] || `${viewSemesterFilter}ম পর্ব`
+                : formatRoutineSemestersBangla(viewSemesterFilters)
             }
             placeholder="সেমিস্টার নির্বাচন"
             onClick={() => setFilterSemSheetOpen(true)}
@@ -824,7 +954,7 @@ export const ExamRoutineGenerator: React.FC = () => {
               </span>
             </div>
 
-            {viewTechFilter !== 'ALL' && (
+            {!viewTechFilters.includes('ALL') && viewTechFilters.length > 0 && (
               <button
                 type="button"
                 onClick={handleBulkLoadTechSubjects}
@@ -867,9 +997,9 @@ export const ExamRoutineGenerator: React.FC = () => {
               </div>
 
               {displayedRoutineItems.map((item) => {
-                const techObj = AVAILABLE_TECHNOLOGIES.find((t) => t.id === item.technology);
-                const isAllTech = item.technology === 'ALL';
-                const semName = item.semesterId ? SEMESTER_MAP[item.semesterId as SemesterId] : '';
+                const itemTechs = getItemTechs(item);
+                const itemSems = getItemSemesters(item);
+                const isAllTech = itemTechs.includes('ALL');
 
                 return (
                   <div
@@ -898,15 +1028,26 @@ export const ExamRoutineGenerator: React.FC = () => {
                             <span>সকল প্রযুক্তি</span>
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10px] font-black uppercase font-outfit border border-slate-200">
-                            {techObj?.code || item.technology}
-                          </span>
+                          itemTechs.map((tId) => {
+                            const techObj = AVAILABLE_TECHNOLOGIES.find((t) => t.id === tId);
+                            return (
+                              <span
+                                key={tId}
+                                className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10px] font-black uppercase font-outfit border border-slate-200"
+                              >
+                                {techObj?.code || tId}
+                              </span>
+                            );
+                          })
                         )}
-                        {semName && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[10px] font-bold border border-violet-100">
-                            {semName}
+                        {itemSems.map((sId) => (
+                          <span
+                            key={sId}
+                            className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[10px] font-bold border border-violet-100"
+                          >
+                            {SEMESTER_MAP[sId as SemesterId] || `${toBanglaDigits(sId)}ম পর্ব`}
                           </span>
-                        )}
+                        ))}
                       </div>
                     </div>
 
@@ -1002,12 +1143,12 @@ export const ExamRoutineGenerator: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <SelectTrigger
-              label="টেকনোলজি পরিসর"
-              value={newExamDept}
+              label="টেকনোলজি পরিসর (একাধিক)"
+              value={newExamDepts.join(',')}
               displayValue={
-                newExamDept === 'ALL'
+                newExamDepts.includes('ALL') || newExamDepts.length === 0
                   ? 'সকল টেকনোলজি (ইনস্টিটিউট ব্যাপী)'
-                  : AVAILABLE_TECHNOLOGIES.find((t) => t.id === newExamDept)?.name || newExamDept
+                  : formatRoutineTechsBangla(newExamDepts)
               }
               placeholder="টেকনোলজি পরিসর"
               onClick={() => setNewExamDeptSheetOpen(true)}
@@ -1015,9 +1156,9 @@ export const ExamRoutineGenerator: React.FC = () => {
             />
 
             <SelectTrigger
-              label="ডিফল্ট পর্ব / সেমিস্টার"
-              value={newExamSem}
-              displayValue={SEMESTER_MAP[newExamSem as SemesterId] || `${newExamSem}ম পর্ব`}
+              label="পর্ব / সেমিস্টার (৩+ সিলেক্টযোগ্য)"
+              value={newExamSemesters.join(',')}
+              displayValue={formatRoutineSemestersBangla(newExamSemesters) || 'সেমিস্টার নির্বাচন করুন'}
               placeholder="সেমিস্টার নির্বাচন করুন"
               onClick={() => setNewExamSemSheetOpen(true)}
               icon={GraduationCap}
@@ -1081,39 +1222,41 @@ export const ExamRoutineGenerator: React.FC = () => {
             </div>
           )}
 
-          {/* 1. Technology & Semester Selectors (Modern SelectTriggers with SVG icons) */}
+          {/* 1. Multi-Technology & Multi-Semester Selectors (Supports 3+ Semesters for shared subjects) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200/80">
             <SelectTrigger
-              label="টেকনোলজি নির্বাচন"
-              value={formTech}
+              label="টেকনোলজি নির্বাচন (একাধিক)"
+              value={formTechs.join(',')}
               displayValue={
-                formTech === 'ALL'
+                formTechs.includes('ALL')
                   ? 'সকল প্রযুক্তি (সকল টেকনোলজি)'
-                  : AVAILABLE_TECHNOLOGIES.find((t) => t.id === formTech)?.name || formTech
+                  : formatRoutineTechsBangla(formTechs) || 'টেকনোলজি নির্বাচন করুন'
               }
               placeholder="টেকনোলজি নির্বাচন করুন"
               onClick={() => setFormTechSheetOpen(true)}
-              icon={formTech === 'ALL' ? Layers : Building}
+              icon={formTechs.includes('ALL') ? Layers : Building}
             />
 
             <SelectTrigger
-              label="সেমিস্টার / পর্ব"
-              value={formSemester}
-              displayValue={SEMESTER_MAP[formSemester as SemesterId] || `${formSemester}ম পর্ব`}
+              label="সেমিস্টার / পর্ব (৩+ সিলেক্টযোগ্য)"
+              value={formSemesters.join(',')}
+              displayValue={formatRoutineSemestersBangla(formSemesters) || 'সেমিস্টার নির্বাচন করুন'}
               placeholder="সেমিস্টার নির্বাচন করুন"
               onClick={() => setFormSemSheetOpen(true)}
               icon={GraduationCap}
             />
           </div>
 
-          {/* 2. Authentic Curriculum Subjects List (Dynamic for chosen Tech & Semester) */}
+          {/* 2. Authentic Curriculum Subjects List (Dynamic for chosen Techs & Semesters) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-bold text-slate-800">
                 কারিকুলাম থেকে বিষয় নির্বাচন করুন:
               </label>
               <span className="text-[10px] text-slate-400 font-semibold">
-                {formTech === 'ALL' ? 'সকল টেকনোলজির সমন্বিত সিলেবাস' : 'পলিটেকনিক কারিকুলাম ডেটাবেস'}
+                {formTechs.includes('ALL') || formTechs.length > 1 || formSemesters.length > 1
+                  ? 'একাধিক টেকনোলজি ও পর্বের সমন্বিত সিলেবাস'
+                  : 'পলিটেকনিক কারিকুলাম ডেটাবেস'}
               </span>
             </div>
 
@@ -1139,23 +1282,34 @@ export const ExamRoutineGenerator: React.FC = () => {
                 filteredCurriculumSubjects.map((sub, idx) => {
                   const isSelected = formSubjectCode === sub.subjectCode;
                   const itemKey = sub.subjectCode || sub.code || `curr_sub_${idx}`;
+                  const showPairInfo =
+                    formTechs.length > 1 || formSemesters.length > 1 || formTechs.includes('ALL');
                   return (
                     <button
                       key={itemKey}
                       type="button"
                       onClick={() => handleSelectCurriculumSubject(sub)}
-                      className={`w-full px-3 py-1.5 rounded-lg text-left text-xs transition-all flex items-center justify-between cursor-pointer ${
+                      className={`w-full px-3 py-1.5 rounded-lg text-left text-xs transition-all flex items-center justify-between gap-2 cursor-pointer ${
                         isSelected
                           ? 'bg-violet-700 text-white font-bold shadow-xs'
                           : 'bg-white hover:bg-slate-100 text-slate-800 border border-slate-100'
                       }`}
                     >
-                      <div className="flex items-center gap-2 truncate">
-                        <span className={`font-mono text-[11px] ${isSelected ? 'text-violet-200' : 'text-slate-500'}`}>
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className={`font-mono text-[11px] shrink-0 ${isSelected ? 'text-violet-200' : 'text-slate-500'}`}>
                           {sub.subjectCode}
                         </span>
                         <span className="truncate">{sub.subjectName}</span>
                       </div>
+                      {showPairInfo && sub.semesters && sub.semesters.length > 0 && (
+                        <span
+                          className={`text-[10px] font-semibold shrink-0 px-1.5 py-0.5 rounded ${
+                            isSelected ? 'bg-violet-600 text-violet-100' : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {sub.semesters.map((s) => `${toBanglaDigits(s)}ম`).join(',')}
+                        </span>
+                      )}
                       {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                   );
@@ -1284,7 +1438,7 @@ export const ExamRoutineGenerator: React.FC = () => {
         suggestedDurationMinutes={180}
       />
 
-      {/* Select Bottom Sheets for Quick Filtering */}
+      {/* Select & Multi-Select Bottom Sheets for Quick Filtering */}
       <SelectBottomSheet
         isOpen={examSheetOpen}
         onClose={() => setExamSheetOpen(false)}
@@ -1295,56 +1449,68 @@ export const ExamRoutineGenerator: React.FC = () => {
         onSelect={(val) => setSelectedExamId(val)}
       />
 
-      <SelectBottomSheet
+      <MultiSelectBottomSheet
         isOpen={filterTechSheetOpen}
         onClose={() => setFilterTechSheetOpen(false)}
-        title="টেকনোলজি ফিল্টার"
-        subtitle="নির্দিষ্ট টেকনোলজির রুটিন দেখতে সিলেক্ট করুন"
+        title="টেকনোলজি নির্বাচন / ফিল্টার (একাধিক)"
+        subtitle="এক বা একাধিক টেকনোলজি অথবা 'সকল টেকনোলজি' সিলেক্ট করুন"
         options={techOptions}
-        selectedValue={viewTechFilter}
-        onSelect={(val) => setViewTechFilter(val)}
+        selectedValues={viewTechFilters}
+        allOptionValue="ALL"
+        itemLabel="টেকনোলজি"
+        searchable={false}
+        onChange={(vals) => setViewTechFilters(vals)}
       />
 
-      <SelectBottomSheet
+      <MultiSelectBottomSheet
         isOpen={filterSemSheetOpen}
         onClose={() => setFilterSemSheetOpen(false)}
-        title="সেমিস্টার ফিল্টার"
-        subtitle="নির্দিষ্ট সেমিস্টার পর্ব দেখতে সিলেক্ট করুন"
+        title="সেমিস্টার / পর্ব নির্বাচন (৩+ সিলেক্টযোগ্য)"
+        subtitle="একই পরীক্ষার জন্য ৩টি বা প্রয়োজনীয় সবগুলো সেমিস্টার সিলেক্ট করুন"
         options={semesterOptions}
-        selectedValue={viewSemesterFilter}
-        onSelect={(val) => setViewSemesterFilter(val)}
+        selectedValues={viewSemesterFilters}
+        allOptionValue="ALL"
+        itemLabel="সেমিস্টার"
+        searchable={false}
+        onChange={(vals) => setViewSemesterFilters(vals)}
       />
 
-      {/* Select Bottom Sheets for Add/Edit Subject Modal */}
-      <SelectBottomSheet
+      {/* Multi-Select Bottom Sheets for Add/Edit Subject Modal */}
+      <MultiSelectBottomSheet
         isOpen={formTechSheetOpen}
         onClose={() => setFormTechSheetOpen(false)}
-        title="টেকনোলজি নির্বাচন করুন"
-        subtitle="পরীক্ষার বিষয়ের জন্য টেকনোলজি বা 'সকল প্রযুক্তি' সিলেক্ট করুন"
+        title="টেকনোলজি নির্বাচন করুন (একাধিক)"
+        subtitle="একই বিষয়ের জন্য একাধিক টেকনোলজি বা 'সকল প্রযুক্তি' সিলেক্ট করুন"
         options={formTechOptions}
-        selectedValue={formTech}
-        onSelect={(val) => {
-          setFormTech(val);
+        selectedValues={formTechs}
+        allOptionValue="ALL"
+        itemLabel="টেকনোলজি"
+        searchable={false}
+        onChange={(vals) => {
+          setFormTechs(vals);
           setFormSubjectCode('');
           setFormSubjectName('');
         }}
       />
 
-      <SelectBottomSheet
+      <MultiSelectBottomSheet
         isOpen={formSemSheetOpen}
         onClose={() => setFormSemSheetOpen(false)}
-        title="সেমিস্টার / পর্ব নির্বাচন করুন"
-        subtitle="কারিকুলাম বিষয় দেখতে সেমিস্টার পর্ব সিলেক্ট করুন"
+        title="সেমিস্টার / পর্ব নির্বাচন (৩+ সিলেক্টযোগ্য)"
+        subtitle="যেসব সেমিস্টারে একই বিষয় রয়েছে, একসাথে ৩টি বা তার বেশি পর্ব সিলেক্ট করুন"
         options={formSemesterOptions}
-        selectedValue={formSemester}
-        onSelect={(val) => {
-          setFormSemester(val);
+        selectedValues={formSemesters}
+        itemLabel="সেমিস্টার"
+        searchable={false}
+        onChange={(vals) => {
+          const sorted = vals.slice().sort((a, b) => Number(a) - Number(b));
+          setFormSemesters(sorted);
           setFormSubjectCode('');
           setFormSubjectName('');
         }}
       />
 
-      {/* Select Bottom Sheets for Create Exam Modal */}
+      {/* Select & Multi-Select Bottom Sheets for Create Exam Modal */}
       <SelectBottomSheet
         isOpen={newExamTypeSheetOpen}
         onClose={() => setNewExamTypeSheetOpen(false)}
@@ -1355,24 +1521,29 @@ export const ExamRoutineGenerator: React.FC = () => {
         onSelect={(val) => setNewExamType(val)}
       />
 
-      <SelectBottomSheet
+      <MultiSelectBottomSheet
         isOpen={newExamDeptSheetOpen}
         onClose={() => setNewExamDeptSheetOpen(false)}
-        title="টেকনোলজি পরিসর নির্বাচন করুন"
-        subtitle="সকল টেকনোলজি অথবা নির্দিষ্ট বিভাগ সিলেক্ট করুন"
+        title="টেকনোলজি পরিসর নির্বাচন (একাধিক)"
+        subtitle="সকল টেকনোলজি অথবা একাধিক নির্দিষ্ট বিভাগ সিলেক্ট করুন"
         options={newExamDeptOptions}
-        selectedValue={newExamDept}
-        onSelect={(val) => setNewExamDept(val)}
+        selectedValues={newExamDepts}
+        allOptionValue="ALL"
+        itemLabel="টেকনোলজি"
+        searchable={false}
+        onChange={(vals) => setNewExamDepts(vals)}
       />
 
-      <SelectBottomSheet
+      <MultiSelectBottomSheet
         isOpen={newExamSemSheetOpen}
         onClose={() => setNewExamSemSheetOpen(false)}
-        title="সেমিস্টার নির্বাচন করুন"
-        subtitle="পরীক্ষার ডিফল্ট পর্ব নির্ধারণ করুন"
+        title="সেমিস্টার নির্বাচন (৩+ সিলেক্টযোগ্য)"
+        subtitle="পরীক্ষার জন্য এক বা একাধিক (৩+টি) পর্ব নির্ধারণ করুন"
         options={formSemesterOptions}
-        selectedValue={newExamSem}
-        onSelect={(val) => setNewExamSem(val)}
+        selectedValues={newExamSemesters}
+        itemLabel="সেমিস্টার"
+        searchable={false}
+        onChange={(vals) => setNewExamSemesters(vals.slice().sort((a, b) => Number(a) - Number(b)))}
       />
 
       {/* Modern Date Picker Modal for Create Exam */}
@@ -1402,7 +1573,7 @@ export const ExamRoutineGenerator: React.FC = () => {
         <A4DocumentEngine
           hideDefaultHeader={true}
           showSignatures={false}
-          fileName={`exam-routine-${routineMode.toLowerCase()}-${selectedExam?.title || 'dpib'}-${viewTechFilter}`}
+          fileName={`exam-routine-${routineMode.toLowerCase()}-${selectedExam?.title || 'dpib'}-${viewTechFilters.join('-')}`}
         >
           {/* Official DPIB Exam Routine Sheet Container */}
           <div className="font-bengali text-black text-center px-4 py-2 select-text">
@@ -1421,14 +1592,23 @@ export const ExamRoutineGenerator: React.FC = () => {
             <p className="doc-subtitle mb-4 text-xs font-semibold text-slate-800">
               {routineMode === 'COMBINED' ? (
                 <>
-                  সকল টেকনোলজি (সম্মিলিত পরীক্ষার সময়সূচি)
-                  {viewTechFilter !== 'ALL' && ` • ফিল্টার: ${AVAILABLE_TECHNOLOGIES.find((t) => t.id === viewTechFilter)?.name || viewTechFilter}`}
-                  {viewSemesterFilter !== 'ALL' && ` • ${SEMESTER_MAP[viewSemesterFilter as SemesterId] || `${viewSemesterFilter}ম পর্ব`}`}
+                  {viewTechFilters.includes('ALL') || viewTechFilters.length === 0
+                    ? 'সকল টেকনোলজি (সম্মিলিত পরীক্ষার সময়সূচি)'
+                    : `সম্মিলিত পরীক্ষার সময়সূচি • টেকনোলজিঃ ${formatRoutineTechsBangla(viewTechFilters)}`}
+                  {!viewSemesterFilters.includes('ALL') && viewSemesterFilters.length > 0 && ` • ${formatRoutineSemestersBangla(viewSemesterFilters)}`}
                 </>
               ) : (
                 <>
-                  {`টেকনোলজিঃ ${AVAILABLE_TECHNOLOGIES.find((t) => t.id === viewTechFilter)?.name || viewTechFilter}`}
-                  {` • পর্বঃ ${SEMESTER_MAP[viewSemesterFilter as SemesterId] || `${viewSemesterFilter}ম পর্ব`}`}
+                  {`টেকনোলজিঃ ${formatRoutineTechsBangla(
+                    viewTechFilters.includes('ALL') || viewTechFilters.length === 0
+                      ? ['COMPUTER']
+                      : viewTechFilters
+                  )}`}
+                  {` • পর্বঃ ${formatRoutineSemestersBangla(
+                    viewSemesterFilters.includes('ALL') || viewSemesterFilters.length === 0
+                      ? ['2']
+                      : viewSemesterFilters
+                  )}`}
                 </>
               )}
             </p>
@@ -1456,9 +1636,10 @@ export const ExamRoutineGenerator: React.FC = () => {
                   // ১. সম্মিলিত রুটিন: একই তারিখের সব টেকনোলজি ও পর্বের বিষয়গুলো তারিখ অনুযায়ী একত্রিত সাজানো
                   groupedRoutineByDate.map((group) => {
                     return group.items.map((item, itemIdx) => {
-                      const techObj = AVAILABLE_TECHNOLOGIES.find((t) => t.id === item.technology);
-                      const isAll = item.technology === 'ALL';
-                      const semBangla = item.semesterId ? SEMESTER_MAP[item.semesterId as SemesterId] : '';
+                      const itemTechs = getItemTechs(item);
+                      const itemSems = getItemSemesters(item);
+                      const techLabel = formatRoutineTechsBangla(itemTechs);
+                      const semLabel = formatRoutineSemestersBangla(itemSems);
 
                       return (
                         <tr key={item.id} className="border border-black">
@@ -1476,10 +1657,10 @@ export const ExamRoutineGenerator: React.FC = () => {
                           {/* টেকনোলজি ও পর্ব */}
                           <td className="border border-black p-2 text-xs font-semibold leading-tight text-center">
                             <span className="block font-bold text-black">
-                              {isAll ? 'সকল টেকনোলজি' : (techObj?.name || item.technology)}
+                              {techLabel || 'সকল টেকনোলজি'}
                             </span>
-                            {semBangla && (
-                              <span className="block text-[11px] text-slate-700 mt-0.5">({semBangla})</span>
+                            {semLabel && (
+                              <span className="block text-[11px] text-slate-700 mt-0.5">({semLabel})</span>
                             )}
                           </td>
 
@@ -1506,11 +1687,12 @@ export const ExamRoutineGenerator: React.FC = () => {
                     });
                   })
                 ) : (
-                  // ২. একক রুটিন: নির্বাচিত টেকনোলজি ও সেমিস্টার পর্বের রুটিন
+                  // ২. একক / নির্দিষ্ট রুটিন: নির্বাচিত টেকনোলজি ও সেমিস্টার পর্বের রুটিন
                   displayedRoutineItems.map((item) => {
-                    const techObj = AVAILABLE_TECHNOLOGIES.find((t) => t.id === item.technology);
-                    const isAll = item.technology === 'ALL';
-                    const semBangla = item.semesterId ? SEMESTER_MAP[item.semesterId as SemesterId] : '';
+                    const itemTechs = getItemTechs(item);
+                    const itemSems = getItemSemesters(item);
+                    const techLabel = formatRoutineTechsBangla(itemTechs);
+                    const semLabel = formatRoutineSemestersBangla(itemSems);
 
                     return (
                       <tr key={item.id} className="border border-black">
@@ -1523,10 +1705,10 @@ export const ExamRoutineGenerator: React.FC = () => {
                         {/* টেকনোলজি ও পর্ব */}
                         <td className="border border-black p-2 text-xs font-semibold leading-tight text-center">
                           <span className="block font-bold text-black">
-                            {isAll ? 'সকল টেকনোলজি' : (techObj?.name || item.technology)}
+                            {techLabel || 'সকল টেকনোলজি'}
                           </span>
-                          {semBangla && (
-                            <span className="block text-[11px] text-slate-700 mt-0.5">({semBangla})</span>
+                          {semLabel && (
+                            <span className="block text-[11px] text-slate-700 mt-0.5">({semLabel})</span>
                           )}
                         </td>
 

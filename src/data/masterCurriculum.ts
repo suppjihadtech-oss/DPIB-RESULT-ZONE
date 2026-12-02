@@ -499,6 +499,8 @@ export interface AutoLoadedCurriculumSubject {
   subjectName: string;
   curriculumFullMarks: number;
   technologies: string[];
+  semesters?: string[];
+  techSemesterPairs?: Array<{ technology: string; semesterId: string }>;
 }
 
 /**
@@ -511,15 +513,34 @@ export function getAutoLoadedCurriculumSubjects(
   semesterId: string
 ): AutoLoadedCurriculumSubject[] {
   if (!technologies || technologies.length === 0 || !semesterId) return [];
+  return getAutoLoadedCurriculumSubjectsForSemesters(technologies, [semesterId]);
+}
+
+/**
+ * Returns deduplicated curriculum subjects across multiple technologies and multiple semesters.
+ * Useful when the same subject (e.g. Chemistry, Physics-1, Social Science) is shared across
+ * multiple technologies in different semesters.
+ */
+export function getAutoLoadedCurriculumSubjectsForSemesters(
+  technologies: string[],
+  semesterIds: string[]
+): AutoLoadedCurriculumSubject[] {
+  if (!technologies || technologies.length === 0 || !semesterIds || semesterIds.length === 0) {
+    return [];
+  }
 
   const canonicalTechs = new Set(technologies.map((t) => normalizeTechnologyKey(t)));
-  const cleanSem = String(semesterId).trim();
+  const cleanSems = new Set(semesterIds.map((s) => String(s).trim()).filter(Boolean));
   const isAllTech = canonicalTechs.has('ALL') || canonicalTechs.has('ALL_TECH');
+  const isAllSem = cleanSems.has('ALL');
 
   const matchingEntries = MASTER_CURRICULUM_DATA.filter((sub) => {
     const techMatch = isAllTech || canonicalTechs.has(normalizeTechnologyKey(sub.technology));
+    const subSemId = String(sub.semesterId).trim();
     const semMatch =
-      String(sub.semesterId).trim() === cleanSem || sub.semester.startsWith(cleanSem);
+      isAllSem ||
+      cleanSems.has(subSemId) ||
+      Array.from(cleanSems).some((s) => sub.semester.startsWith(s));
     return techMatch && semMatch;
   });
 
@@ -527,6 +548,7 @@ export function getAutoLoadedCurriculumSubjects(
 
   for (const item of matchingEntries) {
     const code = item.subjectCode.trim();
+    const semId = String(item.semesterId).trim();
     if (!subjectMap.has(code)) {
       subjectMap.set(code, {
         code,
@@ -535,15 +557,39 @@ export function getAutoLoadedCurriculumSubjects(
         subjectName: item.subjectName.trim(),
         curriculumFullMarks: item.curriculumFullMarks,
         technologies: [item.technology],
+        semesters: [semId],
+        techSemesterPairs: [{ technology: item.technology, semesterId: semId }],
       });
     } else {
       const existing = subjectMap.get(code)!;
       if (!existing.technologies.includes(item.technology)) {
         existing.technologies.push(item.technology);
       }
+      if (existing.semesters && !existing.semesters.includes(semId)) {
+        existing.semesters.push(semId);
+        existing.semesters.sort((a, b) => Number(a) - Number(b));
+      }
+      if (
+        existing.techSemesterPairs &&
+        !existing.techSemesterPairs.some(
+          (p) => p.technology === item.technology && p.semesterId === semId
+        )
+      ) {
+        existing.techSemesterPairs.push({ technology: item.technology, semesterId: semId });
+      }
     }
   }
 
-  return Array.from(subjectMap.values());
+  const results = Array.from(subjectMap.values());
+  // When multiple technologies or semesters are selected, surface common/shared subjects first
+  if (technologies.length > 1 || semesterIds.length > 1 || isAllTech || isAllSem) {
+    results.sort((a, b) => {
+      const pairDiff = (b.techSemesterPairs?.length || 0) - (a.techSemesterPairs?.length || 0);
+      if (pairDiff !== 0) return pairDiff;
+      return a.subjectCode.localeCompare(b.subjectCode);
+    });
+  }
+
+  return results;
 }
 

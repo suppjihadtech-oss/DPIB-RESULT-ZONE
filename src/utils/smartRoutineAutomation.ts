@@ -3,7 +3,9 @@ import { getBanglaDayFromDate } from './banglaDateHelper';
 export interface RoutineItemSchedule {
   id?: string;
   technology: string;
+  technologies?: string[];
   semesterId?: string;
+  semesterIds?: string[];
   date: string;
   day?: string;
   startTime: string;
@@ -134,18 +136,47 @@ export const detectRoutineConflict = (
     return { hasConflict: false, conflictType: null, message: '' };
   }
 
+  const getTechList = (sched: RoutineItemSchedule): string[] => {
+    if (Array.isArray(sched.technologies) && sched.technologies.length > 0) {
+      return sched.technologies.map((t) => String(t).trim()).filter(Boolean);
+    }
+    if (sched.technology) {
+      return sched.technology.split(',').map((t) => t.trim()).filter(Boolean);
+    }
+    return [];
+  };
+
+  const getSemList = (sched: RoutineItemSchedule): string[] => {
+    if (Array.isArray(sched.semesterIds) && sched.semesterIds.length > 0) {
+      return sched.semesterIds.map((s) => String(s).trim()).filter(Boolean);
+    }
+    if (sched.semesterId) {
+      return sched.semesterId.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    return [];
+  };
+
+  const newTechs = getTechList(newItem);
+  const newSems = getSemList(newItem);
+
   for (const item of existingItems) {
     if (currentEditingId && item.id === currentEditingId) continue;
     if (item.date !== newItem.date) continue;
 
-    // Check technology compatibility
-    const sameSemester = !newItem.semesterId || !item.semesterId || newItem.semesterId === item.semesterId;
+    const itemSems = getSemList(item);
+    const sameSemester =
+      newSems.length === 0 ||
+      itemSems.length === 0 ||
+      newSems.includes('ALL') ||
+      itemSems.includes('ALL') ||
+      newSems.some((s) => itemSems.includes(s));
     if (!sameSemester) continue;
 
+    const itemTechs = getTechList(item);
     const isTechConflict =
-      newItem.technology === 'ALL' ||
-      item.technology === 'ALL' ||
-      newItem.technology === item.technology;
+      newTechs.includes('ALL') ||
+      itemTechs.includes('ALL') ||
+      newTechs.some((t) => itemTechs.includes(t));
 
     if (!isTechConflict) {
       // Different technologies running exam at same time is totally valid!
@@ -154,7 +185,7 @@ export const detectRoutineConflict = (
 
     // Check time overlap
     if (isTimeOverlapping(newItem.startTime, newItem.endTime, item.startTime, item.endTime)) {
-      const deptName = item.technology === 'ALL' ? 'সকল টেকনোলজি' : item.technology;
+      const deptName = itemTechs.includes('ALL') ? 'সকল টেকনোলজি' : itemTechs.join(', ');
       return {
         hasConflict: true,
         conflictType: 'SAME_DEPT_EXAM_OVERLAP',

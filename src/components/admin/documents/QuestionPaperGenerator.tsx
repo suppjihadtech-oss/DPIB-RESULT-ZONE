@@ -41,8 +41,9 @@ import {
 import { A4DocumentEngine } from './A4DocumentEngine';
 import { toBanglaDigits, SEMESTER_MAP } from '../../../utils/bangla';
 import { SemesterId, DocumentTemplateStyle } from '../../../types';
-import { getAutoLoadedCurriculumSubjects } from '../../../data/masterCurriculum';
+import { getAutoLoadedCurriculumSubjectsForSemesters } from '../../../data/masterCurriculum';
 import { SelectBottomSheet, SelectTrigger, SelectOption } from '../../common/SelectBottomSheet';
+import { MultiSelectBottomSheet } from '../../common/MultiSelectBottomSheet';
 import { BottomSheet } from '../../common/BottomSheet';
 import { saveDraft, getDraft, clearDraft, DraftRecord } from '../../../utils/draftStorage';
 import { DraftRestoreBanner } from '../../common/DraftRestoreBanner';
@@ -96,13 +97,35 @@ export const isEnglishSubject = (name: string = '', code: string = ''): boolean 
   );
 };
 
+export const formatMultiSemesterBangla = (semesters: string[] | string): string => {
+  const list = (Array.isArray(semesters) ? semesters : semesters ? semesters.split(',') : [])
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  if (list.length === 0) return '';
+  if (list.includes('ALL') || list.length >= 8) return 'সকল পর্ব (১ম - ৮ম)';
+
+  const sorted = Array.from(new Set(list)).sort((a, b) => Number(a) - Number(b));
+  if (sorted.length === 1) {
+    const s = sorted[0];
+    return SEMESTER_MAP[s as SemesterId] || `${toBanglaDigits(s)}ম পর্ব`;
+  }
+
+  const ordinals = sorted.map((s) => {
+    const full = SEMESTER_MAP[s as SemesterId] || `${toBanglaDigits(s)}ম পর্ব`;
+    return full.replace(/\s*পর্ব$/, '').trim();
+  });
+
+  if (ordinals.length === 2) {
+    return `${ordinals[0]} ও ${ordinals[1]} পর্ব`;
+  }
+  return `${ordinals.slice(0, -1).join(', ')} ও ${ordinals[ordinals.length - 1]} পর্ব`;
+};
+
 /**
- * Generates smart auto-selected exam title based on exam type and semester.
+ * Generates smart auto-selected exam title based on exam type and semester(s).
  */
-export const generateSmartExamTitle = (type: ExamTypePreset, semester: string): string => {
-  const semText = semester
-    ? (SEMESTER_MAP[semester as SemesterId] || `${toBanglaDigits(semester)}ম পর্ব`)
-    : '';
+export const generateSmartExamTitle = (type: ExamTypePreset, semester: string | string[]): string => {
+  const semText = formatMultiSemesterBangla(semester);
 
   switch (type) {
     case 'PARBA_SAMAPANI':
@@ -1316,13 +1339,13 @@ export const QuestionPaperGenerator: React.FC = () => {
   // FEATURE: Template System (official, modern, compact)
   const [template, setTemplate] = useState<DocumentTemplateStyle>('official');
 
-  // FEATURE 2: Multi-Department Selection (Max 3)
+  // FEATURE 2: Multi-Department Selection (Max 3) & Multi-Semester Selection (3+ supported)
   const [selectedTechs, setSelectedTechs] = useState<string[]>([]);
 
   // FEATURE 1: Question Paper Format (FULL vs SHORT_ONLY)
   const [questionPaperFormat, setQuestionPaperFormat] = useState<'FULL' | 'SHORT_ONLY'>('FULL');
 
-  const [selectedSemester, setSelectedSemester] = useState('');
+  const [selectedSemesters, setSelectedSemesters] = useState<string[]>([]);
   const [subjectName, setSubjectName] = useState('');
   const [subjectCode, setSubjectCode] = useState('');
   const [examTime, setExamTime] = useState('৩ ঘণ্টা');
@@ -1391,7 +1414,8 @@ export const QuestionPaperGenerator: React.FC = () => {
         template,
         selectedTech: selectedTechs[0] || '', // legacy single-tech backward compatibility
         selectedTechs,
-        selectedSemester,
+        selectedSemester: selectedSemesters[0] || '', // legacy single-semester backward compatibility
+        selectedSemesters,
         subjectName,
         subjectCode,
         examTime,
@@ -1416,7 +1440,7 @@ export const QuestionPaperGenerator: React.FC = () => {
     numberingMode,
     template,
     selectedTechs,
-    selectedSemester,
+    selectedSemesters,
     subjectName,
     subjectCode,
     examTime,
@@ -1451,7 +1475,12 @@ export const QuestionPaperGenerator: React.FC = () => {
       setQuestionPaperFormat(d.questionPaperFormat);
     }
 
-    if (d.selectedSemester) setSelectedSemester(d.selectedSemester);
+    // Multi-semester restore with backward compatibility
+    if (Array.isArray(d.selectedSemesters) && d.selectedSemesters.length > 0) {
+      setSelectedSemesters(d.selectedSemesters);
+    } else if (d.selectedSemester) {
+      setSelectedSemesters([d.selectedSemester]);
+    }
     if (d.subjectName) setSubjectName(d.subjectName);
     if (d.subjectCode) setSubjectCode(d.subjectCode);
     if (d.examTime) setExamTime(d.examTime);
@@ -1478,6 +1507,18 @@ export const QuestionPaperGenerator: React.FC = () => {
     setSelectedTechs((prev) => prev.filter((id) => id !== techId));
   };
 
+  // Remove single semester chip
+  const handleRemoveSemester = (semId: string) => {
+    setSelectedSemesters((prev) => {
+      const next = prev.filter((id) => id !== semId);
+      if (examType !== 'CUSTOM') {
+        const autoTitle = generateSmartExamTitle(examType, next);
+        if (autoTitle) setExamName(autoTitle);
+      }
+      return next;
+    });
+  };
+
   // Format department names for official A4 header display
   const getFormattedTechDisplay = () => {
     if (selectedTechs.length === 0) return '';
@@ -1499,7 +1540,7 @@ export const QuestionPaperGenerator: React.FC = () => {
 
   // Cloud Save Handler
   const handleSaveToCloud = async () => {
-    if (selectedTechs.length === 0 || !selectedSemester || !subjectCode) return;
+    if (selectedTechs.length === 0 || selectedSemesters.length === 0 || (!subjectCode && !subjectName.trim())) return;
     setIsSavingCloud(true);
     try {
       const payload = {
@@ -1511,8 +1552,10 @@ export const QuestionPaperGenerator: React.FC = () => {
         selectedTechs,
         selectedTech: selectedTechs[0] || '',
         departmentName: getFormattedTechDisplay(),
-        selectedSemester,
-        semester: selectedSemester,
+        selectedSemesters,
+        selectedSemester: selectedSemesters[0] || '',
+        semester: selectedSemesters.join(','),
+        semesterName: formatMultiSemesterBangla(selectedSemesters),
         subjectName,
         subjectCode,
         examTime,
@@ -1536,9 +1579,9 @@ export const QuestionPaperGenerator: React.FC = () => {
     }
   };
 
-  // Auto loaded curriculum subjects based on Multi-Tech + Sem
-  const autoSubjects = (selectedTechs.length > 0 && selectedSemester)
-    ? getAutoLoadedCurriculumSubjects(selectedTechs, selectedSemester as SemesterId)
+  // Auto loaded curriculum subjects based on Multi-Tech + Multi-Semester
+  const autoSubjects = (selectedTechs.length > 0 && selectedSemesters.length > 0)
+    ? getAutoLoadedCurriculumSubjectsForSemesters(selectedTechs, selectedSemesters)
     : [];
 
   const handleSelectSubject = (code: string) => {
@@ -1557,15 +1600,13 @@ export const QuestionPaperGenerator: React.FC = () => {
   const handleSelectExamType = (type: ExamTypePreset) => {
     setExamType(type);
     if (type !== 'CUSTOM') {
-      const autoTitle = generateSmartExamTitle(type, selectedSemester);
+      const autoTitle = generateSmartExamTitle(type, selectedSemesters);
       if (autoTitle) setExamName(autoTitle);
     }
   };
 
   const selectedTechObjects = AVAILABLE_TECHNOLOGIES.filter((t) => selectedTechs.includes(t.id));
-  const semesterBangla = selectedSemester
-    ? (SEMESTER_MAP[selectedSemester as keyof typeof SEMESTER_MAP] || `${toBanglaDigits(selectedSemester)}ম পর্ব`)
-    : '';
+  const semesterBangla = formatMultiSemesterBangla(selectedSemesters);
 
   const examTypeOptions: SelectOption[] = EXAM_TYPE_OPTIONS.map((opt) => ({
     value: opt.id,
@@ -1612,19 +1653,26 @@ export const QuestionPaperGenerator: React.FC = () => {
   const semesterOptions: SelectOption[] = (['1', '2', '3', '4', '5', '6', '7', '8'] as SemesterId[]).map((sem) => ({
     value: sem,
     label: SEMESTER_MAP[sem] || `${toBanglaDigits(sem)}ম পর্ব`,
+    sublabel: `ডিপ্লোমা ইন ইঞ্জিনিয়ারিং ${SEMESTER_MAP[sem]}`,
     badge: `${sem}th`,
     icon: GraduationCap,
   }));
 
-  const subjectOptions: SelectOption[] = autoSubjects.map((s) => ({
-    value: s.subjectCode,
-    label: s.subjectName,
-    sublabel: `কোড: ${s.subjectCode} • পূর্ণমান: ${s.curriculumFullMarks || 100}${
-      s.technologies && s.technologies.length > 0 ? ` • (${s.technologies.join(', ')})` : ''
-    }`,
-    badge: s.subjectCode,
-    icon: BookOpen,
-  }));
+  const subjectOptions: SelectOption[] = autoSubjects.map((s) => {
+    const semPart =
+      s.semesters && s.semesters.length > 0
+        ? ` • পর্ব: ${s.semesters.map((sm) => SEMESTER_MAP[sm as SemesterId] || `${sm}ম`).join(', ')}`
+        : '';
+    const techPart =
+      s.technologies && s.technologies.length > 0 ? ` • (${s.technologies.join(', ')})` : '';
+    return {
+      value: s.subjectCode,
+      label: s.subjectName,
+      sublabel: `কোড: ${s.subjectCode} • পূর্ণমান: ${s.curriculumFullMarks || 100}${semPart}${techPart}`,
+      badge: s.subjectCode,
+      icon: BookOpen,
+    };
+  });
 
   return (
     <div className="space-y-6 font-bengali">
@@ -1657,7 +1705,7 @@ export const QuestionPaperGenerator: React.FC = () => {
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <button
               type="button"
-              disabled={isSavingCloud || selectedTechs.length === 0 || !selectedSemester || !subjectCode}
+              disabled={isSavingCloud || selectedTechs.length === 0 || selectedSemesters.length === 0 || (!subjectCode && !subjectName.trim())}
               onClick={handleSaveToCloud}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                 cloudSaveSuccess
@@ -1750,14 +1798,60 @@ export const QuestionPaperGenerator: React.FC = () => {
             )}
           </div>
 
-          <SelectTrigger
-            label="সেমিস্টার / পর্ব নির্বাচন"
-            value={selectedSemester}
-            displayValue={selectedSemester ? SEMESTER_MAP[selectedSemester as SemesterId] : ''}
-            placeholder="সেমিস্টার নির্বাচন করুন"
-            onClick={() => setSemesterSheetOpen(true)}
-            icon={GraduationCap}
-          />
+          <div className="space-y-1">
+            <label className="block text-xs font-bold text-slate-700 uppercase">
+              সেমিস্টার / পর্ব (৩+ সিলেক্টযোগ্য) <span className="text-rose-500">*</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setSemesterSheetOpen(true)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 hover:bg-white border border-slate-200/90 hover:border-violet-400 rounded-xl text-left text-xs sm:text-sm font-semibold transition-all flex items-center justify-between gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GraduationCap className="w-4 h-4 text-slate-400 shrink-0" />
+                <span className={`truncate ${selectedSemesters.length === 0 ? 'text-slate-400' : 'text-slate-800'}`}>
+                  {selectedSemesters.length === 0
+                    ? 'সেমিস্টার নির্বাচন করুন'
+                    : formatMultiSemesterBangla(selectedSemesters)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selectedSemesters.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-violet-100 text-violet-800 font-mono">
+                    {toBanglaDigits(selectedSemesters.length)}টি
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </div>
+            </button>
+
+            {selectedSemesters.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {selectedSemesters
+                  .slice()
+                  .sort((a, b) => Number(a) - Number(b))
+                  .map((sem) => (
+                    <span
+                      key={sem}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-50 text-violet-800 border border-violet-200 rounded-lg text-[11px] font-bold"
+                    >
+                      <span>{SEMESTER_MAP[sem as SemesterId] || `${toBanglaDigits(sem)}ম পর্ব`}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveSemester(sem);
+                        }}
+                        className="hover:text-rose-600 cursor-pointer p-0.5 text-violet-500"
+                        title="রিমুভ করুন"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            )}
+          </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
@@ -2315,20 +2409,31 @@ export const QuestionPaperGenerator: React.FC = () => {
         }}
       />
 
-      {/* Semester Bottom Sheet with Auto-Title Generation */}
-      <SelectBottomSheet
+      {/* Multi-Select Semester Bottom Sheet (Supports 3+ Semesters for shared subjects) */}
+      <MultiSelectBottomSheet
         isOpen={semesterSheetOpen}
         onClose={() => setSemesterSheetOpen(false)}
-        title="সেমিস্টার নির্বাচন"
-        subtitle="প্রশ্নপত্রের জন্য পর্ব সিলেক্ট করুন"
+        title="সেমিস্টার / পর্ব নির্বাচন (একাধিক)"
+        subtitle="একই বিষয়ের জন্য একসাথে ৩টি বা প্রয়োজনীয় সবগুলো সেমিস্টার সিলেক্ট করুন"
         options={semesterOptions}
-        selectedValue={selectedSemester}
-        onSelect={(val) => {
-          setSelectedSemester(val);
-          setSubjectCode('');
-          setSubjectName('');
+        selectedValues={selectedSemesters}
+        itemLabel="সেমিস্টার"
+        searchable={false}
+        onChange={(sems) => {
+          const sorted = sems.slice().sort((a, b) => Number(a) - Number(b));
+          setSelectedSemesters(sorted);
+          if (subjectCode && selectedTechs.length > 0 && sorted.length > 0) {
+            const nextSubjects = getAutoLoadedCurriculumSubjectsForSemesters(selectedTechs, sorted);
+            if (!nextSubjects.some((s) => s.subjectCode === subjectCode)) {
+              setSubjectCode('');
+              setSubjectName('');
+            }
+          } else {
+            setSubjectCode('');
+            setSubjectName('');
+          }
           if (examType !== 'CUSTOM') {
-            const autoTitle = generateSmartExamTitle(examType, val);
+            const autoTitle = generateSmartExamTitle(examType, sorted);
             if (autoTitle) setExamName(autoTitle);
           }
         }}
@@ -2358,7 +2463,7 @@ export const QuestionPaperGenerator: React.FC = () => {
       {/* ========================================================================= */}
       {/* A4 OFFICIAL EXAMINATION QUESTION PAPER ENGINE                            */}
       {/* ========================================================================= */}
-      {(selectedTechs.length === 0 || !selectedSemester || !subjectCode) ? (
+      {(selectedTechs.length === 0 || selectedSemesters.length === 0 || (!subjectCode && !subjectName.trim())) ? (
         <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center text-slate-500 shadow-xs">
           <FileCode className="w-12 h-12 text-slate-300 mx-auto mb-3" />
           <p className="font-bold text-slate-700 text-sm">অনুগ্রহ করে টেকনোলজি, সেমিস্টার ও বিষয় নির্বাচন করুন</p>
@@ -2372,7 +2477,7 @@ export const QuestionPaperGenerator: React.FC = () => {
           showSignatures={false}
           defaultTemplate={template}
           onTemplateChange={(tpl) => setTemplate(tpl)}
-          fileName={`question-paper-${selectedTechs.join('-')}-${selectedSemester}-${subjectCode}`}
+          fileName={`question-paper-${selectedTechs.join('-')}-${selectedSemesters.join('-')}-${subjectCode || 'custom'}`}
         >
           {/* Dynamic Template-Driven Examination Question Paper Rendering */}
           {(() => {
